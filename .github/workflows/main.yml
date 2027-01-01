@@ -192,7 +192,61 @@ jobs:
 
           ./gradlew --version
 
-      # 10. Build APK
+      # 10. Use Android's automatic debug signing (no project keystore required)
+      - name: Fix debug signing configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIR="${{ steps.project.outputs.dir }}"
+          python3 - "$DIR/app/build.gradle.kts" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          path = Path(sys.argv[1])
+          if not path.is_file():
+              raise SystemExit(f"Missing app Gradle file: {path}")
+          source = path.read_text(encoding="utf-8")
+
+          # Remove custom signingConfigs block; Android Gradle Plugin will
+          # use its standard generated debug keystore for assembleDebug.
+          match = re.search(r'(?m)^\s*signingConfigs\s*\{', source)
+          if match:
+              opening = source.find("{", match.start())
+              depth = 0
+              quote = None
+              escaped = False
+              end = None
+              for i in range(opening, len(source)):
+                  ch = source[i]
+                  if quote:
+                      if escaped:
+                          escaped = False
+                      elif ch == "\\\\":
+                          escaped = True
+                      elif ch == quote:
+                          quote = None
+                      continue
+                  if ch in ("'", '"'):
+                      quote = ch
+                  elif ch == "{":
+                      depth += 1
+                  elif ch == "}":
+                      depth -= 1
+                      if depth == 0:
+                          end = i + 1
+                          break
+              if end is None:
+                  raise SystemExit("Could not safely parse signingConfigs block")
+              source = source[:match.start()] + source[end:]
+
+          # Remove explicit signingConfig assignments from build types.
+          source = re.sub(r'(?m)^\s*signingConfig\s*=.*(?:\n|$)', '', source)
+          path.write_text(source, encoding="utf-8")
+          print("Custom signing configuration removed; debug signing will be automatic.")
+          PY
+
+      # 11. Build APK
       - name: Build Android APK
         shell: bash
         run: |
